@@ -1,0 +1,19 @@
+# Xcode
+*.xcuserstate
+*.xcworkspace/xcuserdata/
+DerivedData/
+*.xccheckout
+*.moved-aside
+
+# SPM
+.swiftpm/
+.build/
+
+# Secrets (IMPORTANT!)
+Constants.swift
+
+# macOS
+.DS_Store
+
+# Build
+build/
