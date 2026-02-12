@@ -1,0 +1,165 @@
+================================================================================
+  Spotifly — File Overview
+================================================================================
+
+  A concise reference for every source file in the project. Each entry is
+  written so you can read it once and confidently explain the file's role
+  in a technical conversation or interview.
+
+================================================================================
+
+
+Utilities/Constants.swift
+--------------------------------------------------------------------------------
+  - Acts as the single source of truth for every app-wide constant — API
+    credentials and endpoints, the color palette, a spacing scale, and runtime
+    settings like debounce delays and cache lifetimes — so you never have magic
+    values scattered across the codebase and can tune behavior from one place.
+  - Extends SwiftUI's Color type with a hex-string initializer, letting us
+    define colors with familiar web-style hex codes (e.g. "1DB954") instead of
+    raw RGB floats, which keeps the palette declarations compact and easy to
+    cross-reference with design specs.
+
+
+Models/Track.swift
+--------------------------------------------------------------------------------
+  - Represents a single audio track from the Spotify API. It uses Swift's
+    Codable protocol with a CodingKeys enum to automatically translate the
+    API's snake_case field names (preview_url, duration_ms) into idiomatic
+    Swift camelCase properties, so the rest of the app never deals with raw
+    JSON formatting.
+  - Includes computed properties — artistName, imageURL, and formattedDuration
+    — that encapsulate common display logic (like converting milliseconds to a
+    "3:45" string) inside the model itself, keeping view code clean and avoiding
+    duplicate formatting scattered across multiple screens.
+
+
+Models/Artist.swift
+--------------------------------------------------------------------------------
+  - A lightweight model representing a Spotify artist with just an id and name.
+    It stays minimal on purpose: since the Spotify API nests a simplified artist
+    object inside every track and album response, this struct mirrors only the
+    fields we actually need for display and identification.
+  - Conforms to Codable, Identifiable, Hashable, and Equatable, which means it
+    works seamlessly with SwiftUI lists (Identifiable), can be stored in sets or
+    used as dictionary keys (Hashable), and supports both JSON parsing and
+    value-based comparisons out of the box.
+
+
+Models/Album.swift
+--------------------------------------------------------------------------------
+  - Contains two models: SpotifyImage (a single artwork variant with a URL and
+    optional pixel dimensions) and Album (an album's metadata plus an array of
+    images at different resolutions). Splitting the image into its own struct
+    keeps things composable — the same SpotifyImage type can be reused anywhere
+    the API returns artwork, not just albums.
+  - The Album struct exposes an imageURL computed property that returns the
+    first (largest) image URL or an empty string, giving views a simple
+    one-liner to grab artwork without repeatedly unwrapping optionals or
+    guarding against empty arrays.
+
+
+Models/SearchResponse.swift
+--------------------------------------------------------------------------------
+  - Mirrors the nested JSON structure that Spotify's /v1/search endpoint
+    returns, so a single JSONDecoder().decode(SearchResponse.self, from: data)
+    call unpacks the entire response — no manual key traversal or dictionary
+    digging required.
+  - Separates the outer envelope (SearchResponse) from the paginated payload
+    (TracksResponse) which carries the track array plus total, limit, and offset
+    fields, giving the app everything it needs to implement paging or infinite
+    scroll.
+
+
+Models/SpotifyError.swift
+--------------------------------------------------------------------------------
+  - Defines a single enum that covers every failure the app can hit when talking
+    to Spotify — bad URLs, network timeouts, auth failures, rate limits, JSON
+    mismatches, and more — so the networking layer throws one consistent error
+    type instead of a mix of URLError, DecodingError, and ad-hoc strings.
+  - Conforms to LocalizedError with plain-language errorDescription messages
+    that are safe to show directly in alerts and banners, plus a static helper
+    (from(urlError:)) that translates low-level URLSession failures into the
+    matching SpotifyError case so the UI never has to interpret raw error codes.
+
+
+Services/AuthService.swift
+--------------------------------------------------------------------------------
+  - Implements Spotify's OAuth 2.0 Client Credentials flow end-to-end: it
+    Base64-encodes the client ID and secret, POSTs them to Spotify's token
+    endpoint, decodes the JSON response to extract the access token and its
+    time-to-live, and caches both so the app doesn't re-authenticate on every
+    single API call. The token is automatically refreshed when it's within 60
+    seconds of expiring, which means the rest of the codebase never has to
+    think about token lifecycle at all — it just calls getValidToken() and gets
+    back a string it can drop into an Authorization header.
+  - Designed as a singleton (AuthService.shared with a private init) so that
+    every service in the app shares one token and one expiration clock. This
+    prevents duplicate token requests when multiple screens fire API calls at
+    the same time, and keeps the auth logic in a single, testable place rather
+    than scattered across networking code. The class is marked final because
+    there's no reason to subclass it — it represents one specific OAuth flow
+    with one specific provider.
+
+
+Services/SpotifyService.swift
+--------------------------------------------------------------------------------
+  - The main API client that every screen in the app talks to when it needs
+    Spotify data. It owns a shared JSONDecoder set to .convertFromSnakeCase,
+    builds URLRequests with the correct endpoint and query parameters, attaches
+    a Bearer token via AuthService, fires the request through URLSession, and
+    then decodes the JSON into the appropriate Codable model — so callers get
+    back a clean [Track] or Track with a single async call and never touch URLs,
+    headers, or raw Data themselves.
+  - All outbound requests funnel through a single private execute(request:)
+    method that inspects the HTTP status code and throws the right SpotifyError
+    for each failure class (401 → authenticationFailed, 429 → rateLimited,
+    other non-2xx → apiError). This means status-code handling is written once
+    and every new endpoint method you add automatically inherits the same error
+    logic without duplicating a single line of validation code.
+
+
+ViewModels/SearchViewModel.swift
+--------------------------------------------------------------------------------
+  - The MVVM ViewModel that bridges the search UI and the networking layer. It
+    exposes @Published properties — tracks, searchQuery, isLoading, errorMessage
+    — that SwiftUI views bind to directly, so the view never calls an API or
+    manages loading state itself. When the user types, a Combine pipeline
+    debounces the input by 500 ms and deduplicates it, meaning the app waits
+    for the user to stop typing before sending a single request instead of
+    hammering the API on every keystroke.
+  - Handles async Task cancellation to prevent a classic race condition: if the
+    user types "Tay", pauses, then continues to "Taylor", the first in-flight
+    request is cancelled before the second fires, guaranteeing the UI always
+    shows results for the latest query, never stale data from an earlier one.
+    The entire class is @MainActor so all @Published mutations land on the main
+    thread, which is a SwiftUI requirement for triggering view re-renders.
+
+
+Views/Search/SearchView.swift
+--------------------------------------------------------------------------------
+  - The main search screen that uses SwiftUI's built-in .searchable modifier to
+    present a native iOS search bar, and renders one of four mutually exclusive
+    states — an initial "Search for Music" prompt, a loading spinner, a list of
+    track results, or an empty "No tracks found" message — by reading the
+    ViewModel's @Published properties. The view itself contains zero business
+    logic; it only binds to SearchViewModel and calls its methods.
+  - Error handling is wired through a .alert modifier driven by a custom
+    Binding<Bool> that derives its value from errorMessage != nil, giving the
+    user a "Retry" button that calls viewModel.retry() and a "Cancel" button
+    that clears the error. The body is broken into small extracted subviews
+    (loadingState, emptyState, resultsList, initialState) to keep the main body
+    readable and each state self-contained.
+
+
+Views/Search/TrackRowView.swift
+--------------------------------------------------------------------------------
+  - A reusable row component that renders a single track's album art, name,
+    artist, explicit badge, duration, and a heart icon in a compact horizontal
+    layout. It's designed to be dropped into any List — search results,
+    favorites, playlist detail — without modification, since it takes a Track
+    value and is completely stateless beyond the image load.
+  - Uses SwiftUI's AsyncImage to load album artwork from Spotify's CDN at
+    runtime, with a phase-based switch that shows a ProgressView while loading,
+    the actual image on success, and a music-note placeholder on failure — so
+    every network state is handled gracefully without custom image-loading code.

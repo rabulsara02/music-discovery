@@ -11,7 +11,8 @@ import SwiftUI
 struct SpotiflyApp: App {
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            SearchView()
         }
     }
 }
+
